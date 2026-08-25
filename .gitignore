@@ -1,0 +1,6 @@
+/node_modules
+package-lock.json
+
+# Zone.Identifier files from Windows / WSL
+*:Zone.Identifier
+*Zone.Identifier*
