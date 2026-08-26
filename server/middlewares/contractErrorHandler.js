@@ -3,7 +3,41 @@
  * Translates smart contract reverts, JSON-RPC errors, and gas exceptions into clean HTTP responses.
  */
 function parseEvmError(error) {
-  const message = error.reason || error.data?.message || error.message || "Unknown blockchain error";
+  // Extract deepest error message from ethers error structures
+  let message = "";
+
+  if (error.reason) {
+    message = error.reason;
+  } else if (error.data?.message) {
+    message = error.data.message;
+  } else if (error.error?.message) {
+    message = error.error.message;
+  } else if (error.body) {
+    try {
+      const parsedBody = JSON.parse(error.body);
+      if (parsedBody.error?.message) {
+        message = parsedBody.error.message;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!message) {
+    message = error.message || "Unknown blockchain error";
+  }
+
+  // Handle ethers "processing response error" with underlying RPC payload
+  if (message.includes("processing response error") && error.response) {
+    try {
+      const body = JSON.parse(error.response);
+      if (body.error?.message) {
+        message = body.error.message;
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   // Check for common Solidity require() / revert reasons
   if (message.includes("Only seller can call this method")) {
@@ -33,8 +67,14 @@ function parseEvmError(error) {
   if (message.includes("ECONNREFUSED") || message.includes("could not detect network") || message.includes("failed to connect to RPC")) {
     return { status: 503, error: "Blockchain RPC Node is offline or unreachable. Ensure your Hardhat node is running on port 8545." };
   }
-  if (message.includes("Contract not initialized")) {
-    return { status: 503, error: "Smart contracts not deployed. Please run 'npm run compile-contracts' and deploy to the local network." };
+  if (message.includes("doesn't have enough funds") || message.includes("insufficient funds") || message.includes("exceeds balance")) {
+    return { status: 400, error: "Insufficient Funds: The signer account does not have enough ETH to pay for the requested transaction and gas. Check the account balance on your network." };
+  }
+  if (message.includes("Contract not initialized") || message.includes("No contract bytecode found") || message.includes("Calling an account which is not a contract") || message.includes("Smart contracts not configured")) {
+    return { status: 503, error: message };
+  }
+  if (message.includes("did not emit a Transfer event")) {
+    return { status: 500, error: message };
   }
 
   return { status: 500, error: message };

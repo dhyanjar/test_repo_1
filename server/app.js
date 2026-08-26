@@ -3,6 +3,8 @@ const path = require("path");
 const fs = require("fs");
 const bodyParser = require("body-parser");
 const cookieParser = require("cookie-parser");
+const swaggerUi = require("swagger-ui-express");
+const swaggerSpec = require("./config/swaggerSpec");
 
 const orderRouter = require("./routes/orderRoute");
 const paymentRouter = require("./routes/paymentRoute");
@@ -16,6 +18,30 @@ app.use(express.json());
 app.use(cookieParser());
 app.use(bodyParser.urlencoded({ extended: true }));
 
+// Swagger API Documentation UI & JSON Schema Endpoints
+app.get("/api/docs.json", (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  res.send(swaggerSpec);
+});
+app.get("/api/docs/swagger.json", (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  res.send(swaggerSpec);
+});
+
+const swaggerUiOptions = {
+  customSiteTitle: "RentVerse API Documentation",
+  customCss: ".swagger-ui .topbar { display: none }",
+  swaggerOptions: {
+    persistAuthorization: true,
+    displayRequestDuration: true,
+    docExpansion: "list",
+    filter: true
+  }
+};
+
+app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec, swaggerUiOptions));
+app.use("/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec, swaggerUiOptions));
+
 // Health / ping endpoint
 app.get("/ping", (req, res) => {
   res.status(200).json({ status: "ok", timestamp: new Date().toISOString() });
@@ -26,6 +52,12 @@ app.use('/api/payment', paymentRouter);
 app.use('/api/product', productRouter);
 app.use('/api/user', userRouter);
 app.use('/api/contract', contractRouter);
+
+app.use('/api/v1/order', orderRouter);
+app.use('/api/v1/payment', paymentRouter);
+app.use('/api/v1/product', productRouter);
+app.use('/api/v1/user', userRouter);
+app.use('/api/v1/contract', contractRouter);
 
 // Fallback error handler for offline database scenarios
 app.use((err, req, res, next) => {

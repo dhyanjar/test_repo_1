@@ -86,6 +86,18 @@ class ContractService {
     }
   }
 
+  async _assertContractDeployed(address, contractName = "Contract") {
+    if (!address) {
+      throw new Error(`Smart contracts not configured: ${contractName} address is missing.`);
+    }
+    const code = await this.provider.getCode(address);
+    if (!code || code === "0x" || code === "0x0") {
+      throw new Error(
+        `No contract bytecode found at ${address} for ${contractName}. The blockchain node may have been restarted. Please run 'npx hardhat run scripts/deploy-local.js --network localhost' to deploy the contracts.`
+      );
+    }
+  }
+
   _getSignerForRole(role) {
     switch (role?.toLowerCase()) {
       case "inspector":
@@ -106,21 +118,29 @@ class ContractService {
 
   async mintProperty(tokenURI) {
     this._initializeContracts();
-    if (!this.realEstateContract) throw new Error("Contract not initialized. Please deploy smart contracts first.");
+    await this._assertContractDeployed(this.addresses.realEstate, "RealEstate");
 
     const tx = await this.realEstateContract.mint(tokenURI);
     const receipt = await tx.wait();
 
-    let tokenId = "1";
-    try {
-      const totalSupply = await this.realEstateContract.totalSupply();
-      tokenId = totalSupply.toString();
-    } catch (e) {
-      if (receipt && receipt.events) {
-        const transferEvent = receipt.events.find(e => e.event === 'Transfer');
-        if (transferEvent && transferEvent.args && transferEvent.args.tokenId) {
-          tokenId = transferEvent.args.tokenId.toString();
-        }
+    // Verify transaction actually emitted an ERC721 Transfer event
+    let tokenId = null;
+    if (receipt && receipt.events) {
+      const transferEvent = receipt.events.find(e => e.event === "Transfer");
+      if (transferEvent && transferEvent.args && transferEvent.args.tokenId) {
+        tokenId = transferEvent.args.tokenId.toString();
+      }
+    }
+
+    if (!tokenId) {
+      try {
+        const totalSupply = await this.realEstateContract.totalSupply();
+        tokenId = totalSupply.toString();
+      } catch (err) {
+        // If both event and totalSupply fail, the target address was not a valid RealEstate contract
+        throw new Error(
+          `Contract at ${this.addresses.realEstate} did not emit a Transfer event or return total supply. Ensure RealEstate contract is deployed.`
+        );
       }
     }
 
@@ -138,7 +158,7 @@ class ContractService {
 
   async transferProperty(fromAddress, toAddress, tokenId) {
     this._initializeContracts();
-    if (!this.realEstateContract) throw new Error("Contract not initialized. Please deploy smart contracts first.");
+    await this._assertContractDeployed(this.addresses.realEstate, "RealEstate");
 
     const tx = await this.realEstateContract.transferFrom(fromAddress, toAddress, tokenId);
     const receipt = await tx.wait();
@@ -161,7 +181,7 @@ class ContractService {
     if (cached) return cached;
 
     this._initializeContracts();
-    if (!this.realEstateContract) throw new Error("Contract not initialized. Please deploy smart contracts first.");
+    await this._assertContractDeployed(this.addresses.realEstate, "RealEstate");
 
     const owner = await this.realEstateContract.ownerOf(tokenId);
     await cacheService.set(cacheKey, owner, 30);
@@ -174,7 +194,7 @@ class ContractService {
     if (cached) return cached;
 
     this._initializeContracts();
-    if (!this.realEstateContract) throw new Error("Contract not initialized. Please deploy smart contracts first.");
+    await this._assertContractDeployed(this.addresses.realEstate, "RealEstate");
 
     const uri = await this.realEstateContract.tokenURI(tokenId);
     await cacheService.set(cacheKey, uri, 300); // Metadata is immutable, cache for 5 mins
@@ -187,7 +207,7 @@ class ContractService {
     if (cached !== null && cached !== undefined) return cached;
 
     this._initializeContracts();
-    if (!this.realEstateContract) throw new Error("Contract not initialized. Please deploy smart contracts first.");
+    await this._assertContractDeployed(this.addresses.realEstate, "RealEstate");
 
     const total = await this.realEstateContract.totalSupply();
     const formatted = total.toString();
@@ -201,7 +221,7 @@ class ContractService {
     if (cached) return cached;
 
     this._initializeContracts();
-    if (!this.realEstateContract) throw new Error("Contract not initialized. Please deploy smart contracts first.");
+    await this._assertContractDeployed(this.addresses.realEstate, "RealEstate");
 
     const [owner, tokenURI] = await Promise.all([
       this.realEstateContract.ownerOf(tokenId),
@@ -244,7 +264,7 @@ class ContractService {
     if (cached) return cached;
 
     this._initializeContracts();
-    if (!this.escrowContract) throw new Error("Escrow contract not initialized.");
+    await this._assertContractDeployed(this.addresses.escrow, "Escrow");
 
     const [
       isListed,
@@ -319,9 +339,8 @@ class ContractService {
 
   async listPropertyInEscrow(nftId, buyerAddress, purchasePriceEth, escrowAmountEth) {
     this._initializeContracts();
-    if (!this.realEstateContract || !this.escrowContract) {
-      throw new Error("Smart contracts not initialized. Deploy both RealEstate and Escrow first.");
-    }
+    await this._assertContractDeployed(this.addresses.realEstate, "RealEstate");
+    await this._assertContractDeployed(this.addresses.escrow, "Escrow");
 
     const purchasePriceWei = ethers.utils.parseEther(purchasePriceEth.toString());
     const escrowAmountWei = ethers.utils.parseEther(escrowAmountEth.toString());
@@ -354,7 +373,7 @@ class ContractService {
 
   async depositEarnest(nftId, amountEth) {
     this._initializeContracts();
-    if (!this.escrowContract) throw new Error("Escrow contract not initialized.");
+    await this._assertContractDeployed(this.addresses.escrow, "Escrow");
 
     const valueWei = ethers.utils.parseEther(amountEth.toString());
     const tx = await this.escrowContract.connect(this.buyerWallet).depositEarnest(nftId, { value: valueWei });
@@ -373,7 +392,7 @@ class ContractService {
 
   async updateInspectionStatus(nftId, passed) {
     this._initializeContracts();
-    if (!this.escrowContract) throw new Error("Escrow contract not initialized.");
+    await this._assertContractDeployed(this.addresses.escrow, "Escrow");
 
     const tx = await this.escrowContract.connect(this.inspectorWallet).updateInspectionStatus(nftId, passed);
     const receipt = await tx.wait();
@@ -391,7 +410,7 @@ class ContractService {
 
   async approveEscrowSale(nftId, role = "seller", loanAmountEth = "0") {
     this._initializeContracts();
-    if (!this.escrowContract) throw new Error("Escrow contract not initialized.");
+    await this._assertContractDeployed(this.addresses.escrow, "Escrow");
 
     const signer = this._getSignerForRole(role);
     let fundingTxHash = null;
@@ -424,7 +443,7 @@ class ContractService {
 
   async fundEscrow(nftId, amountEth, role = "lender") {
     this._initializeContracts();
-    if (!this.escrowContract) throw new Error("Escrow contract not initialized.");
+    await this._assertContractDeployed(this.addresses.escrow, "Escrow");
 
     const signer = this._getSignerForRole(role);
     const fundTx = await signer.sendTransaction({
@@ -447,7 +466,8 @@ class ContractService {
 
   async finalizeEscrowSale(nftId) {
     this._initializeContracts();
-    if (!this.escrowContract) throw new Error("Escrow contract not initialized.");
+    await this._assertContractDeployed(this.addresses.realEstate, "RealEstate");
+    await this._assertContractDeployed(this.addresses.escrow, "Escrow");
 
     // Any authorized party or relayer can execute finalize once all conditions pass
     const tx = await this.escrowContract.connect(this.sellerWallet).finalizeSale(nftId);
@@ -471,7 +491,7 @@ class ContractService {
 
   async cancelEscrowSale(nftId) {
     this._initializeContracts();
-    if (!this.escrowContract) throw new Error("Escrow contract not initialized.");
+    await this._assertContractDeployed(this.addresses.escrow, "Escrow");
 
     const tx = await this.escrowContract.connect(this.sellerWallet).cancelSale(nftId);
     const receipt = await tx.wait();
